@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Recomposer</title>
+<style type="text/css">
+body { font-family: Verdana, Arial, sans-serif; }
+table { border-collapse: collapse; }
+td { border: 1px solid gray; }
+tr td { font-size: 400%; text-align: center; }
+tr.top td { font-weight: bold; }
+tr.bottom td { font-size: 100%; font-family: monospace; }
+td.drop { width: 0.2em; min-width: 0.2em; background-color: lightGray; }
+td.drag { cursor: move; }
+span.ib {display: inline-block; }
+input#tbox { font-size: 200%; width: 50%}
+#scroller { max-width: 100%; overflow-x: auto }
+</style>
+<script type="text/javascript">
+"use strict";
+
+window.addEventListener("load", function() {
+	let $$ = document.getElementById.bind(document);
+	let tbox = $$("tbox");
+	let tbl = $$("reorder");
+	let rebuildTable;
+	let addDrop = function(idx, rows) {
+		for(let row of rows) {
+			let td = document.createElement("td");
+			td.classList.add("drop");
+			td.addEventListener("dragover", (event) => {
+				if (event.dataTransfer.types.includes("application/x-recomposer")) {
+					event.preventDefault();
+				}
+			});
+			td.addEventListener("drop", (event) => {
+				event.preventDefault();
+				const data = JSON.parse(event.dataTransfer.getData("application/x-recomposer"));
+				let val = tbox.value.substring(data.idx, data.idx+data.sspan);
+				if (idx < data.idx) {
+					tbox.value = tbox.value.substring(0, idx) + val + tbox.value.substring(idx, data.idx) + tbox.value.substring(data.idx+data.sspan);
+				} else if (idx > data.idx + data.sspan) {
+					tbox.value = tbox.value.substring(0, data.idx) + tbox.value.substring(data.idx + data.sspan, idx) + val + tbox.value.substring(idx);
+				}
+				rebuildTable();
+			});
+			row.appendChild(td);
+		}
+	};
+	let addCell = function(idx, span, row, sspan, text) {
+		let td = document.createElement("td");
+		td.classList.add("drag");
+		if (span > 1)
+			td.colSpan = 2 * span - 1;
+		td.appendChild(document.createTextNode(text));
+		td.draggable = true;
+		td.addEventListener("dragstart", function(event) {
+			event.dataTransfer.effectAllowed = "move";
+			event.dataTransfer.setData("application/x-recomposer", JSON.stringify({idx, sspan}));
+		});
+		row.appendChild(td);
+	};
+	rebuildTable = function() {
+		tbl.innerHTML = '<tbody><tr class="top"></tr><tr></tr><tr class="bottom"></tr></tbody>';
+		let row1 = tbl.firstChild.firstChild;
+		let row2 = row1.nextSibling;
+		let row3 = row2.nextSibling;
+		let cnt = 0;
+		addDrop(cnt, [row1, row2, row3]);
+		for (var seg of new Intl.Segmenter().segment(tbox.value)) {
+			let cps = [...seg.segment];
+			console.log(seg.segment, cps);
+			addCell(cnt, cps.length, row1, seg.segment.length, seg.segment);
+			for(let i = 0; i < cps.length; i++) {
+				addCell(cnt, 1, row2, cps[i].length, cps[i]);
+				let codepoint = cps[i].codePointAt(0).toString(16);
+				while (codepoint.length < 4) codepoint = "0" + codepoint;
+				addCell(cnt, 1, row3, cps[i].length, "U+" + codepoint);
+				cnt += cps[i].length;
+				addDrop(cnt, [row2, row3]);
+			}
+			addDrop(cnt, [row1]);
+		}
+	};
+	tbox.addEventListener("input", function() {
+		rebuildTable();
+	});
+	for(let t of ["NFC", "NFD", "NFKC", "NFKD"]) {
+		$$("b"+t).addEventListener("click", function() {
+			tbox.value = tbox.value.normalize(t);
+			rebuildTable();
+		});
+	}
+	let caselng = $$("caselng");
+	for(let t of ["Lower", "Upper"]) {
+		$$("b"+t).addEventListener("click", function() {
+			tbox.value = tbox.value["to" + (caselng.value == "" ? "" : "Locale") + t + "Case"](caselng.value);
+			rebuildTable();
+		});
+	}
+	rebuildTable();
+});
+
+</script>
+</head>
+<body>
+<h1>Recomposer</h1>
+<p><i>This page is self-contained - you can save it as single <tt>.html</tt> file and it will work offline.</i></p>
+
+<h2>Enter text</h2>
+<p><input type="text" value="" id="tbox"> &ndash; <span class="ib">Normalize:
+<input type="button" value="NFC" id="bNFC"> <input type="button" value="NFD" id="bNFD">
+<input type="button" value="NFKC" id="bNFKC"> <input type="button" value="NFKD" id="bNFKD">
+</span> &ndash; <span class="ib">Case: <select id="caselng"><option value="">Invariant</option>
+<option>az</option><option>lt</option><option>tr</option></select>
+<input type="button" value="UPPERCASE" id="bUpper"> <input type="button" value="lowercase" id="bLower"></span></p>
+
+<h2>Reorder codepoints</h2>
+
+<div id="scroller"><table id="reorder"></table></div>
+
+<hr>
+<p><i>&copy; 2025 Michael Schierl</i></p>
+</body>
+</html>

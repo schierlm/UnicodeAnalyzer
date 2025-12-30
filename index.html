@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Unicode Analyzer</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-fork-ribbon-css/0.2.0/gh-fork-ribbon.min.css" />
+<script type="text/javascript" src="uniutils.js" encoding="UTF-8"></script>
+<script type="text/javascript">
+"use strict";
+
+let segmenterGranularities = ['sentence', 'word', 'grapheme'];
+
+function appendLI(out, type, value, name, flags) {
+	let li = document.createElement('li');
+	let ul = document.createElement('ul');
+	let b = document.createElement('b');
+	let pre = document.createElement('pre');
+	out.appendChild(li);
+	li.appendChild(b);
+	b.appendChild(document.createTextNode(type+":"));
+	li.appendChild(document.createTextNode(" "));
+	li.appendChild(pre);
+	pre.appendChild(document.createTextNode(value));
+	if (name !== undefined) {
+		li.appendChild(document.createTextNode(" "+name));
+	}
+	if (flags !== undefined) {
+		appendFlags(li, flags);
+	}
+	li.appendChild(ul);
+	return ul;
+}
+
+function appendCodepoint(out, prefix, cps) {
+	let cpnum = cps.codePointAt(0).toString(16).toUpperCase();
+	while(cpnum.length < 4) cpnum = "0"+cpnum;
+	let name = '';
+	let namestyle = document.getElementById("namestyle").value;
+	if (namestyle != '') {
+		name = getDisplayName(cps, namestyle == 'H');
+	}
+	return appendLI(out, prefix + "U+" + cpnum, cps, name, getFlags(cps));
+}
+
+function analyzeCodepoints(str, out) {
+	for (let cps of [...str]) {
+		let outCP = appendCodepoint(out, "", cps);
+
+		let utf8 = new TextEncoder().encode(cps);
+		if (utf8.length > 1) {
+			appendLI(outCP, "UTF-8", [...utf8].map(c => {
+					let hex = c.toString(16).toUpperCase();
+					return "0x"+(hex.length == 1 ? "0" : "")+hex;
+				}).join(" "));
+		}
+		if (cps.length > 1) {
+			for(let i=0; i<cps.length; i++) {
+				appendCodepoint(out, "Surrogate ", cps.charAt(i));
+			}
+		}
+	}
+}
+
+function findVariants(str, useLocale) {
+	let result = {};
+	let dcasing = {
+		"UpperCase": str.toUpperCase(),
+		"LowerCase": str.toLowerCase(),
+		"TitleCase": toTitleCase(str, str.toUpperCase())
+	};
+	let allCasings = {'': dcasing};
+	let casingDiff = false;
+	for(let locale of ['ar', 'lt', 'tr']) {
+		let lcasing = {
+			"UpperCase": str.toLocaleUpperCase(locale),
+			"LowerCase": str.toLocaleLowerCase(locale),
+			"TitleCase": toTitleCase(str, str.toLocaleUpperCase(locale))
+		};
+		if (JSON.stringify(lcasing) != JSON.stringify(dcasing)) {
+			casingDiff = true;
+		}
+		allCasings[locale] = lcasing;
+	}
+	if (useLocale !== undefined) {
+		for (let c in allCasings[useLocale]) {
+			result[c+"["+useLocale+"]"] = allCasings[useLocale][c];
+		}
+	} else if (casingDiff) {
+		for(let locale in allCasings) {
+			for (let c in allCasings[locale]) {
+				result[c+"["+locale+"]"] = allCasings[locale][c];
+			}
+		}
+	} else if ([...new Set(Object.values(dcasing))].length > 1){
+		Object.assign(result, dcasing);
+	}
+	let allNormalizations = {};
+	for(let type of ["NFC", "NFD", "NFKC", "NFKD"]) {
+		allNormalizations[type] = str.normalize(type);
+	}
+	if ([...new Set(Object.values(allNormalizations))].length > 1){
+		Object.assign(result, allNormalizations);
+	}
+	let mirror = getMirror(str);
+	if (mirror != str) {
+		result["Mirrored"] = mirror;
+	}
+	return result;
+}
+
+function analyzeGrapheme(str, out) {
+	let variants = {};
+	variants[str] =  ["Original"];
+	let hasNewOnes = true, firstRun = true;
+	let ccc = 0;
+	while (hasNewOnes) {
+		hasNewOnes = false;
+		let oldVariants = structuredClone(variants);
+		for(let oldVal in oldVariants) {
+			for(let oldKey of oldVariants[oldVal]) {
+				if (oldKey == "Original" && !firstRun) continue;
+				if (oldKey == "...") continue;
+				let newPrefix = oldKey == "Original" ? "" : oldKey + "+";
+				let useLocale = undefined;
+				for(let cand of ["", "ar", "lt", "tr"]) {
+					if (newPrefix.indexOf("["+cand+"]") != -1) {
+						// prevent infinite loop on "i"
+						useLocale = cand;
+						break;
+					}
+				}
+				let vars = findVariants(oldVal, useLocale);
+				for(let key in vars) {
+					let fullKey = newPrefix + key;
+					let list = variants[vars[key]];
+					if (list === undefined) {
+						variants[vars[key]] = [fullKey];
+						hasNewOnes = true;
+					} else if (list.length < 100) {
+						let suffixFound = false;
+						for(let i = 0; i < list.length; i++) {
+							if (fullKey.endsWith("+" + list[i])) {
+								suffixFound = true;
+								break;
+							}
+						}
+						if (!suffixFound) {
+							list.push(fullKey);
+						}
+					} else if (list.length == 10) {
+						list.push("...");
+					}
+				}
+			}
+		}
+		firstRun = false;
+	}
+	if (Object.keys(variants).length == 1) {
+		analyzeCodepoints(str, out);
+	} else {
+		for(let oldVal in variants) {
+			let outS = appendLI(out, variants[oldVal].join(", "), oldVal);
+			analyzeCodepoints(oldVal, outS);
+		}
+	}
+}
+
+function analyze(gran, text, out) {
+	if (gran == 3) {
+		analyzeGrapheme(text, out);
+	} else {
+		let s = new Intl.Segmenter(undefined, { granularity: segmenterGranularities[gran]});
+		let parts = [...s.segment(text)];
+		if (parts.length == 1) {
+			analyze(gran+1, text, out);
+		} else {
+			let type = segmenterGranularities[gran];
+			type = type.substring(0, 1).toUpperCase() + type.substring(1);
+			for (let part of parts) {
+				let outS = appendLI(out, type, part.segment);
+				analyze(gran+1, part.segment, outS);
+			}
+		}
+	}
+}
+
+window.addEventListener('load', function() {
+	document.getElementById("analyze").addEventListener('submit', async function(e) {
+		e.preventDefault();
+		let namestyle = document.getElementById("namestyle").value;
+		if (namestyle != '' && UnicodeNames.length == 0) {
+			await loadInit(true, false);
+		}
+		if (namestyle == 'H' && Object.keys(UnihanData).length == 0) {
+			await loadUnihan(true);
+		}
+		let out = document.getElementById("output");
+		out.innerHTML = "";
+		analyze(0, document.getElementById("tbox").value, out);
+	});
+});
+
+</script>
+</head>
+<body>
+<a class="github-fork-ribbon" href="https://github.com/schierlm/UnicodeAnalyzer/" title="Fork me on GitHub">Fork me on GitHub</a>
+<h1>Unicode Analyzer</h1>
+<h2>Enter text</h2>
+<p><form id="analyze" class="big"><input type="text" value="" id="tbox"> &ndash; Names: <select id="namestyle"><option value="">None</option>
+<option value="O" selected>Official</option><option value="H">Official+Unihan</option></select>
+<input type="submit" value="Analyze"></form></p>
+<h2>Analysis Result</h2>
+<p><ul id="output"></ul></p>
+<h2>Related Tools</h2>
+<ul>
+<li><a href="search.html">Unicode Search</a></li>
+<li><a href="recomposer.html">Recomposer</a></li>
+<li><a href="https://intltyper.sourceforge.io/">International Typer</a></li>
+</ul>
+<hr>
+<p><i>&copy; 2025 Michael Schierl</i></p>
+</body>
+</html>
