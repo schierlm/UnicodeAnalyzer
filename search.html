@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Unicode Search</title>
+<link rel="stylesheet" href="style.css">
+<script type="text/javascript" src="uniutils.js" encoding="UTF-8"></script>
+<script type="text/javascript">
+"use strict";
+
+let idsList = [], rsList = [];
+
+function buildWordFilter(word) {
+	if (word.startsWith("!")) {
+		let neg = buildWordFilter(word.substring(1));
+		return (cand) => !neg(cand);
+	} else if (/^#[A-F0-9]{1,6}$/.test(word)) {
+		let val = parseInt(word.substring(1), 16);
+		return (cand) => cand.n == val;
+	} else if (/^#[A-FX0-9]{1,6}$/.test(word)) {
+		let p = "0000" + word.substring(1).replace(/X/g, ".");
+		let r = new RegExp("^"+p.substring(p.length-4)+"$");
+		return (cand) => {
+			let h = "0000"+cand.n.toString(16).toUpperCase();
+			return r.test(h.substring(h.length-4));
+		};
+	} else if (/^#[A-F0-9]{1,6}-[A-F0-9]{1,6}$/.test(word)) {
+		let p = word.substring(1).split("-");
+		let min = parseInt(p[0], 16), max = parseInt(p[1], 16);
+		return (cand) => cand.n >= min && cand.n <= max;
+	} else {
+		let r = new RegExp(" "+RegExp.escape(word).replace(/\\\*/g, ".*")+" ");
+		return (cand) => r.test(cand.s.toUpperCase());
+	}
+}
+
+function fillNumbers(id, map) {
+	let elem = document.getElementById(id);
+	let o = document.createElement("option");
+	o.value = "";
+	o.selected = true;
+	elem.appendChild(o);
+	for(let i of [...new Set(Object.values(map).map(n => +n))].sort((a,b) => a-b)) {
+		o = document.createElement("option");
+		o.value = ""+i;
+		o.appendChild(document.createTextNode(o.value));
+		elem.appendChild(o);
+	}
+}
+
+function filterNum(candidates, map, fromId, toId) {
+	let fromElem = document.getElementById(fromId);
+	let toElem = document.getElementById(toId);
+	if (fromElem.value != '') {
+		let fromV = +fromElem.value;
+		let toV = toElem.value == '' ? fromV : +toElem.value;
+		let newCandidates = Object.keys(map).filter(k => +map[k] >= fromV && +map[k] <= toV).map(k => k.codePointAt(0));
+		if (candidates == null) {
+			return new Set(newCandidates);
+		} else {
+			return candidates.intersection(new Set(newCandidates));
+		}
+	}
+	return candidates;
+}
+
+function getIDSValue() {
+	let elem = document.getElementById("cjkids0");
+	let value = "";
+	while (elem != null) {
+		value += elem.value;
+		elem = elem.nextSibling;
+	}
+	return value;
+}
+
+function updateIDS(index) {
+	let elem = document.getElementById("cjkids"+index);
+	if (elem === null) {
+		let prevElem = document.getElementById("cjkids"+(index-1));
+		if (prevElem.value == '') return;
+		elem = document.createElement("select");
+		elem.id = "cjkids" + index;
+		prevElem.parentNode.appendChild(elem);
+	}
+	if (elem.firstChild == null) {
+		let nextIndex = index + 1;
+		elem.addEventListener('change', function() {
+			updateIDS(nextIndex);
+		});
+	}
+	while (elem.nextSibling != null) {
+		elem.parentNode.removeChild(elem.nextSibling);
+	}
+	if (index > 0 && elem.previousSibling.value == '') {
+		elem.parentNode.removeChild(elem);
+		return;
+	}
+	elem.innerHTML = '<option value="" selected></option>';
+	let value = getIDSValue();
+	let suffixes = [...new Set(idsList.filter(v => v != value && v.startsWith(value)).map(v => [...v][index]))].sort();
+	if (suffixes.length == 0) {
+		elem.parentNode.removeChild(elem);
+		return;
+	}
+	let idsSuffixes = suffixes.filter(v => (v.codePointAt(0) >= 0x2FF0 && v.codePointAt(0) >= 0x2FF0) || v == "㇯");
+	suffixes = suffixes.filter(v => !idsSuffixes.includes(v));
+	suffixes = [...idsSuffixes, ...suffixes];
+	for(let v of suffixes) {
+		let opt = document.createElement('option');
+		opt.value = v;
+		opt.appendChild(document.createTextNode(v));
+		elem.appendChild(opt);
+	}
+}
+
+function updateRadicalStrokes() {
+	let radical=document.getElementById('cjkrsr').value, strokes = document.getElementById('cjkrss');
+	strokes.innerHTML = '<option value="" selected></option>';
+	if (radical != "") {
+		for(let sv of [...new Set(rsList.filter(rs => rs.startsWith(radical+".")).map(rs => rs.split(".")[1]))].sort((a,b) => a-b)) {
+			let opt = document.createElement("option");
+			opt.value = sv;
+			opt.appendChild(document.createTextNode(sv));
+			strokes.appendChild(opt);
+		}
+	}
+}
+
+window.addEventListener('load', function() {
+	document.getElementById("scjk").addEventListener('click', async function(e) {
+		e.preventDefault();
+		if (UnicodeNames.length == 0) {
+			await loadInit(true, true);
+		}
+		if (Object.keys(UnihanData).length == 0) {
+			await loadUnihan(true);
+		}
+		fillNumbers("cjktsf", UnihanData.kTotalStrokes);
+		fillNumbers("cjktst", UnihanData.kTotalStrokes);
+		fillNumbers("cjkgrf", UnihanData.kGradeLevel);
+		fillNumbers("cjkgrt", UnihanData.kGradeLevel);
+		for(let i=0; i < 5; i++) {
+			let sel = document.getElementById("cjk4c"+i);
+			if (i == 4) {
+				let opt = document.createElement("option");
+				opt.value = "X";
+				opt.appendChild(document.createTextNode("X"));
+				sel.appendChild(opt);
+			}
+			for(let j=0; j<10; j++) {
+				let opt = document.createElement("option");
+				opt.value = ""+j;
+				opt.appendChild(document.createTextNode(j+" "+FourCornerMarkers[j * 4 + (i == 4 ? 3: i)]));
+				sel.appendChild(opt);
+			}
+			let opt = document.createElement("option");
+			opt.selected = true;
+			opt.value = "";
+			sel.insertBefore(opt, sel.firstChild);
+		}
+		rsList = [].concat(...Object.values(UnihanData.kRSUnicode).map(x => x.split(" ")));
+		let radicals = document.getElementById("cjkrsr");
+		let opt = document.createElement("option");
+		opt.selected = true;
+		opt.value = "";
+		radicals.appendChild(opt);
+		let ridx = function(r) {
+			return +(r.replace(/'/g,'')) * 100 + r.length;
+		}
+		let rsPrefixes = [...new Set(rsList.map(rs => rs.split(".")[0]))].sort((a,b)=>ridx(a)-ridx(b));
+		for(let pfx of rsPrefixes) {
+			let opt = document.createElement("option");
+			opt.value = pfx;
+			opt.appendChild(document.createTextNode(pfx+getRadicalInfo(pfx)));
+			radicals.appendChild(opt);
+		}
+		radicals.addEventListener('change', updateRadicalStrokes);
+		idsList = [].concat(...Object.values(UnihanData.IDS).map(x => x.split(" "))).map(s => s.replace(/^[A-Z0-3\[\]~+]+=/g, ""));
+		updateIDS(0);
+		document.getElementById("ocjk").style.display = "";
+		let elem = document.getElementById("scjk");
+		elem.parentNode.removeChild(elem);
+	});
+	document.getElementById("search").addEventListener('submit', async function(e) {
+		e.preventDefault();
+		let sseq = document.getElementById("sseq").checked;
+		let salias = document.getElementById("salias").checked;
+		let sunihan = document.getElementById("sunihan").checked;
+		let sflags = document.getElementById("sflags").checked;
+		if (UnicodeNames.length == 0) {
+			await loadInit(true, true);
+		}
+		if (sunihan && Object.keys(UnihanData).length == 0) {
+			await loadUnihan(true);
+		}
+		let out = document.getElementById("output");
+		out.innerHTML = '<tr><th>Codepoint</th><th>Name</th><th>Flags</th></tr>';
+		let expr = document.getElementById("sbox").value;
+		let cjkCandidates = filterNum(filterNum(null, UnihanData.kTotalStrokes, "cjktsf", "cjktst"), UnihanData.kGradeLevel, "cjkgrf", "cjkgrt");
+		let cornerRegex = "";
+		for(let i=0; i<5; i++) {
+			let val = document.getElementById("cjk4c"+i).value;
+			if (i == 4) {
+				cornerRegex += "\\.";
+			}
+			cornerRegex += (val == "") ? "." : val;
+		}
+		if (cornerRegex != "....\\..") {
+			cornerRegex = new RegExp("^"+cornerRegex+"$");
+			let cornerCandidates = Object.keys(UnihanData.kFourCornerCode).filter(k =>
+				(UnihanData.kFourCornerCode[k].split(" ").map(c => c.length == 4 ? c + ".X" : c).map(c => cornerRegex.test(c)).includes(true))
+			).map(k => k.codePointAt(0));
+			if (cjkCandidates == null) {
+				cjkCandidates = new Set(cornerCandidates);
+			} else {
+				cjkCandidates = cjkCandidates.intersection(new Set(cornerCandidates));
+			}
+		}
+		let rsRad = document.getElementById('cjkrsr').value, rsS = document.getElementById('cjkrss').value;
+		if (rsRad != '') {
+			let rsCandidates = Object.keys(UnihanData.kRSUnicode).filter(k =>
+				(UnihanData.kRSUnicode[k].split(" ").map(rs => rsS == '' ? rs.startsWith(rsRad+".") : rs == rsRad + "." + rsS).includes(true))
+			).map(k => k.codePointAt(0));
+			if (cjkCandidates == null) {
+				cjkCandidates = new Set(rsCandidates);
+			} else {
+				cjkCandidates = cjkCandidates.intersection(new Set(rsCandidates));
+			}
+		}
+		let idsValue = getIDSValue();
+		if (idsValue != '') {
+			let idsCandidates = Object.keys(UnihanData.IDS).filter(k =>
+				(UnihanData.IDS[k].split(" ").map(s => s.replace(/^[A-Z0-3\[\]~+]+=/g, "")).map(s => s.startsWith(idsValue)).includes(true))
+			).map(k => k.codePointAt(0));
+			if (cjkCandidates == null) {
+				cjkCandidates = new Set(idsCandidates);
+			} else {
+				cjkCandidates = cjkCandidates.intersection(new Set(idsCandidates));
+			}
+		}
+		if (cjkCandidates === null && [...expr].length < 2)
+			expr = '"' + expr + '"';
+		let resultMap = {};
+		if (cjkCandidates === null && expr.match(/^".*"$/)) {
+			let cps = [...expr.substring(1, expr.length-1)];
+			for(let cp of [...expr.substring(1, expr.length-1)]) {
+				let dn = getDisplayName(cp, sunihan);
+				if (dn !== '') {
+					resultMap[cp] = dn;
+				}
+			}
+		} else {
+			expr = expr.toUpperCase();
+			if (/^[0-9][A-FX0-9]{1,5}$/.test(expr)) {
+				expr= "#" + expr;
+			}
+			let filter = null;
+			for(let word of expr.split(" ")) {
+				if (word == "") continue;
+				let lf = filter;
+				let wf = buildWordFilter(word);
+				filter = lf == null ? wf : (cand) => lf(cand) && wf(cand);
+			}
+			let candidates = cjkCandidates === null ? Object.keys(UnicodeNames).map(n=>+n) : [...cjkCandidates];
+			if (cjkCandidates === null && sunihan) {
+				let unihanCandidates = Object.keys(UnihanData.kDefinition).map(x => x.codePointAt(0));
+				candidates = [...new Set([...candidates, ...unihanCandidates])];
+			}
+			candidates = candidates.map(cp => {
+				let name = getDisplayName(String.fromCodePoint(cp), sunihan);
+				return {n: cp, s: " "+name+" ", d: name};
+			});
+			if (sflags) {
+				for(let cand of candidates) {
+					cand.s += getFlags(String.fromCodePoint(cand.n)).join(" ") + " ";
+				}
+			}
+			let mainFilter = filter;
+			if (salias && mainFilter != null) {
+				let aliasMap = {};
+				for(let c of candidates) {
+					c.a = [];
+					aliasMap[c.n] = c.a;
+				}
+				for (let type in UnicodeAliases) {
+					for (let alias in UnicodeAliases[type]) {
+						let cp = UnicodeAliases[type][alias].codePointAt(0);
+						if (aliasMap[cp] !== undefined) {
+							aliasMap[cp].push(alias+" ["+type+"]");
+						}
+					}
+				}
+				mainFilter = (cand) => {
+					if (filter(cand)) {
+						return true;
+					}
+					let oldS = cand.s, oldD = cand.d;
+					for(let alias of cand.a) {
+						cand.s = " " + alias + " |" + oldS;
+						cand.d = alias + " | " + oldD;
+						if (filter(cand)) {
+							return true;
+						}
+					}
+					return false;
+				};
+			}
+			if (mainFilter != null) {
+				candidates = candidates.filter(mainFilter);
+			}
+			for(let cand of candidates) {
+				resultMap[String.fromCodePoint(cand.n)] = cand.d;
+			}
+			if (cjkCandidates === null && sseq) {
+				for(let nseqn in UnicodeNamedSequences) {
+					let nseq = UnicodeNamedSequences[nseqn];
+					let cand = { n: 0xFFFD, s: " "+nseqn+" "};
+					if (filter == null || filter(cand)) {
+						resultMap[nseq] = nseqn;
+					}
+				}
+			}
+		}
+		let keys = Object.keys(resultMap).sort().slice(0, 1000);
+		for(let key of keys) {
+			let codepoints = [...key];
+			let flags = (codepoints.length == 1) ? getFlags(key) : ["NamedSequence"];
+			let codepoint = codepoints.map(c => {
+				let h = c.codePointAt(0).toString(16).toUpperCase();
+				if (h.length < 4) {
+					h = "0000".substring(h.length) + h;
+				}
+				return h;
+			}).join(" ");
+			let tr = document.createElement("tr");
+			let td = document.createElement("td");
+			td.appendChild(document.createTextNode(codepoint + " ["+key+"]"));
+			tr.appendChild(td);
+			td = document.createElement("td");
+			td.appendChild(document.createTextNode(resultMap[key]));
+			tr.appendChild(td);
+			td = document.createElement("td");
+			appendFlags(td, flags);
+			tr.appendChild(td);
+			out.appendChild(tr);
+		}
+		if (keys.length == 1000) {
+			let tr = document.createElement("tr");
+			let td = document.createElement("td");
+			td.colSpan = 3;
+			td.appendChild(document.createTextNode("... more than 1000 results ..."));
+			tr.appendChild(td);
+			out.appendChild(tr);
+		}
+	});
+});
+
+</script>
+</head>
+<body>
+<h1>Unicode Search</h1>
+<h2>Search terms</h2>
+<p><form id="search"><input type="text" value="" id="sbox"> <input type="submit" value="Search"></p>
+<p>
+<label><input type="checkbox" id="sseq" checked> Search Named Sequences</label>
+<label><input type="checkbox" id="salias" checked> Search Aliases</label>
+<label><input type="checkbox" id="sunihan"> Search Unihan Definitions</label>
+<label><input type="checkbox" id="sflags"> Search Flags</label>
+<a href="#" id="scjk">Show CJK Options</a>
+</span></form></p>
+<div id="ocjk" style="display:none">
+<h2>CJK Options</h2>
+<div class="row">
+	<div class="fourcorner">
+		<h3>4Corner</h3>
+		<p><select id="cjk4c0"></select> <select id="cjk4c1"></select></p>
+		<p><select id="cjk4c4"></select></p>
+		<p><select id="cjk4c2"></select> <select id="cjk4c3"></select></p>
+	</div>
+	<div>
+		<h3>Total Strokes</h3>
+		<p><select id="cjktsf"></select> - <select id="cjktst"></select></p>
+		<h3>Grade Level</h3>
+		<p><select id="cjkgrf"></select> - <select id="cjkgrt"></select></p>
+	</div>
+	<div>
+		<h3>Radical/Strokes</h3>
+		<p><select id="cjkrsr"></select>.<select id="cjkrss"></select></p>
+		<h3>IDS</h3>
+		<p><select id="cjkids0"></select></p>
+	</div>
+</div>
+</div>
+<h2>Search Result</h2>
+<table id="output">
+<tr><th colspan=2>Advanced search options</th></tr>
+<tr><td><tt>#21xx</tt></td><td>searches Unicode Codepoint 2100 - 21FF</td></tr>
+<tr><td><tt>#2100-21FF</tt></td><td>does the same</td></tr>
+<tr><td><tt>PHI !GREEK</tt></td><td>searches all non-greek letters phi</td></tr>
+<tr><td><tt>SMIL*</tt></td><td>all smilies (containing a word starting with SMIL)</td></tr>
+<tr><td><tt>"@€$"</tt></td><td>'searches' the given characters</td></tr>
+</td></tr>
+</table>
+<hr>
+<p><i>&copy; 2025 Michael Schierl</i></p>
+</body>
+</html>

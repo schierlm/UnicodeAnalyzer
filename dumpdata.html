@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Dump Unicode Data</title>
+<link rel="stylesheet" href="style.css">
+<script type="text/javascript" src="uniutils.js" encoding="UTF-8"></script>
+<script type="text/javascript">
+"use strict";
+
+let aliases = {}, names = [], unihan = {};
+
+function putAlias(cat,name,value) {
+	if (aliases[cat][name] !== undefined)
+		throw cat+"/"+name+"/"+value;
+	aliases[cat][name] = value;
+}
+
+function compare(expected, actual) {
+	if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+		console.log("Compare failed!");
+		console.log("Actual:", actual);
+		console.log("Expected:", expected);
+		alert("Comparison failed!");
+	} else {
+		console.log("Same!");
+	}
+}
+
+function makeURL(name) {
+	return "./local-v17/" + name + ".txt";
+	return "https://corsproxy.io/?url=https://www.unicode.org/Public/17.0.0/ucd/" + name +".txt";
+}
+
+function makeURLUnihan(name) {
+	return "./local-v17/Unihan/" + name + ".txt";
+}
+
+function makeURLIDS() {
+	return "./local-v17/IDS/IDS.TXT";
+	return "https://corsproxy.io/?url=https://babelstone.co.uk/CJK/IDS.TXT";
+}
+
+function fetchUnidata() {
+	Promise.all([fetch(makeURL("UnicodeData")), fetch(makeURL("NameAliases")), fetch(makeURL("NamedSequences"))])
+			.then(([r1, r2, r3]) => Promise.all([r1.text(), r2.text(), r3.text()]))
+			.then(([allText, aliasesText, sequencesText]) => {
+		aliases["Unicode 1.0 Name"] = {};
+		aliases["Named Sequence"] = {};
+		aliases["correction"] = {};
+		aliases["alternate"] = {};
+		aliases["abbreviation"] = {};
+		aliases["figment"] = {};
+		aliases["control"] = {};
+		for(let line of allText.split("\n")) {
+			if (line == "") continue;
+			let fields = line.split(";");
+			let codepoint = parseInt(fields[0], 16);
+			let s = String.fromCodePoint(codepoint);
+			name = fields[1];
+			if (fields[10] != '') {
+				putAlias("Unicode 1.0 Name", fields[10], s);
+				if (name.startsWith("<")) name +=" ["+fields[10]+"]";
+			}
+			names[codepoint] = name;
+		}
+		for(let line of aliasesText.split("\n")) {
+			if (line == "" || line.startsWith("#")) continue;
+			let fields = line.split(";");
+			putAlias(fields[2].trim(), fields[1].trim(), String.fromCodePoint(parseInt(fields[0], 16)));
+		}
+		for(let line of sequencesText.split("\n")) {
+			if (line == "" || line.startsWith("#")) continue;
+			let fields = line.split(";");
+			let s = "";
+			for(let x of fields[1].trim().split(" ")) {
+			 s+= String.fromCodePoint(parseInt(x,16));
+			 }
+			putAlias("Named Sequence", fields[0].trim(), s);
+		}
+		let dump = "";
+		let last = -1;
+		for (let i in names) {
+			let diff = i - last - 1;
+			if (diff < 32) {
+				dump+=String.fromCodePoint(diff);
+			} else if (i > 0xD800 && i <= 0xDFFF) {
+				dump += String.fromCodePoint(i-0+0x1000);
+			} else if (i > 128) {
+				dump += String.fromCodePoint(i);
+			} else {
+				throw i+"/"+diff;
+			}
+			last = i;
+			dump += names[i];
+		}
+		document.getElementById("doLoadNames").href = URL.createObjectURL(new Blob([dump],{type: 'application/octet-stream'}));
+		dump = "";
+		for(let c in aliases) {
+			if (/;/.test(c)) console.log(c);
+			dump+=";;"+c;
+			for(let n in aliases[c]) {
+				if (n == "" || /;/.test(n)) console.log(n);
+				let v = aliases[c][n];
+				if (v == "" || /;/.test(v)) console.log(v);
+				dump+=";"+n+";"+v;
+			}
+		}
+		dump = dump.substring(1);
+		document.getElementById("doLoadAliases").href = URL.createObjectURL(new Blob([dump],{type: 'application/octet-stream'}));
+		document.getElementById("uCompare").addEventListener('click', function() {
+			loadInit(false, true).then(() => {
+				compare(UnicodeNames, names);
+				compare(UnicodeAliases, aliases);
+			});
+		});
+		document.getElementById("uCompare").href="#";
+		document.getElementById("uFetch").href="";
+	});
+}
+
+function fetchUnihan() {
+	let sources = [['Unihan_Readings', 'kDefinition'], ['Unihan_IRGSources','kRSUnicode', 'kTotalStrokes'], ['Unihan_DictionaryLikeData', 'kFourCornerCode', 'kCangjie', 'kGradeLevel']];
+	let idsUnencoded = ["⿹⿺㇉一灬", "⿱⺈𫩏", "⿱⺈⿵冂人", "⿱⿻⿰丨丨丷冖", "？", "？", "？", "⿻⿱㇒一乚", "⿱⿰㇒㇖丨", "⿻⿻㇈丿丶", "⿰⿱丶㇀⿱㇒丶", "？", "⿸⿰丿⿱⺊⺂七",
+		"？", "⿻𱍸㇒", "⿲⿺𠄌⺀⿺𠄌⺀㇂", "？", "？", "？", "丸", "？", "⿺㇉一", "？", "？", "？", "？", "？", "⿻弋一", "⿻弋𢆶", "？", "⿴囗⿻𰀪丶",
+		"⿱⿻𠮛⿰丨丨冖", "？", "⿹勹丿", "⿻几𠄠", "", "⿱⺊冖", "⿱𰀉冖", "？", "？", "⿻𦉫𠄠", "彐", "⺕", "⿱十冖", "？", "⿻日乚", "？", "㐄", "⿰丨丿", "？",
+		"？", "？", "？", "？", "？", "？", "？", "⿰？丶", "？", "？", "？", "？", "", "？", "？", "？", "⿴⿰丨丨𠄠", "？", "？", "？", "？",
+		"？", "⿴𠀃三", "？", "？", "？", "？", "⿱⿻口⿰丨丨一", "？", "⿱冖八", "？", "⿱𦘒一", "⿳亠丷冖", "⿰丿乛", "⿰丿⿱丶乛", "⿲丶丶丶", "⿳亠口冖", "⿵𠆢一",
+		"？", "？", "？", "？", "⿻昌乚", "？", "⿻尸一", "？", "？", "⿻一曲", "⿻𦉫𠄠", "？", "？", "？", "？", "？", "？", "？", "？", "？", "⿻⿱㇒一丿",
+		"冂", "？", "？", "⿵冂八", "⿱土八", "⿻𰀪⺀", "？", "⿺𠃊⺊", "？", "⿻己⿱工工", "⿻弓⿱？匚", "⿱⺈罒", "？"]
+	let promises = sources.map(arr => fetch(makeURLUnihan(arr[0])));
+	promises.push(fetch(makeURLIDS()));
+	Promise.all(promises)
+			.then(arr => Promise.all(arr.map(r => r.text())))
+			.then(txts => {
+		unihan["IDS"] = {};
+		for(let line of txts.pop().split(/[\r\n]/)) {
+			if (line === '' || /^#/.test(line)) continue;
+			line = line.replace(/\t\*.*/, '');
+			let parts = line.split("\t");
+			let codepoint = String.fromCodePoint(parseInt(parts[0].replace(/U\+([0-9A-Z]+)/, "$1"), 16));
+			if (codepoint != parts[1])
+				throw line;
+			let seqs = {}
+			for(let part of parts.slice(2)) {
+				if (! /^\^(?:\p{sc=Han}|[⿰-⿿㇀-㇣〾㇯？]|\{[0-9]+\})+\$\([A-Z\[\]203]+\)$/u.test(part))
+					throw part;
+				let [seq, langs] = part.substring(1).split("$");
+				langs = langs.substring(1, langs.length-1);
+				if (langs == "GHTJKPV") langs = "+";
+				if (/\{/.test(seq)) {
+					let rseq = "", aseq = "";
+					let pos = seq.indexOf("{");
+					while (pos != -1) {
+						rseq += seq.substring(0, pos);
+						aseq += seq.substring(0, pos);
+						seq = seq.substring(pos+1);
+						pos = seq.indexOf("}");
+						let num = parseInt(seq.substring(0, pos));
+						let replacement = [...idsUnencoded[num-1]];
+						rseq += replacement.shift();
+						aseq += replacement.join("");
+						seq = seq.substring(pos+1);
+						pos = seq.indexOf("{");
+					}
+					seqs[langs] = rseq + seq;
+					seqs[langs+"~"] = aseq + seq;
+				} else {
+					seqs[langs] = seq;
+				}
+			}
+			let keys = Object.keys(seqs), value;
+			if (keys.length == 1 && keys[0] == '+') {
+				value = seqs['+'];
+			} else {
+				if (keys.join("").split("").sort().join("") == "GHJKPTV") {
+					for (let i in keys) {
+						if (keys[i].length >= 4) {
+							seqs['+'] = seqs[keys[i]];
+							delete seqs[keys[i]];
+							keys[i] = '+';
+							break;
+						}
+					}
+				}
+				value = keys.map(v => v + "="+seqs[v]).join(" ");
+			}
+			unihan["IDS"][codepoint] = value;
+		}
+		for(let i in sources) {
+			let types = sources[i].slice(1);
+			for (let type of types) {
+				unihan[type] = {};
+			}
+			for (let line of txts[i].split("\n")) {
+				if (line == "" || /^#/.test(line)) continue;
+				let parts = line.split("\t");
+				if (types.includes(parts[1])) {
+					let codepoint = String.fromCodePoint(parseInt(parts[0].replace(/U\+([0-9A-Z]+)/, "$1"), 16));
+					unihan[parts[1]][codepoint] = parts[2];
+				}
+			}
+		}
+		let dump = "";
+		for(let c in unihan) {
+			if (/#/.test(c)) console.log(c);
+			dump+="##"+c;
+			for(let n in unihan[c]) {
+				if (n == "" || /#/.test(n)) console.log(n);
+				let v = unihan[c][n];
+				if (v == "" || /#/.test(v)) console.log(v);
+				dump+="#"+n+"#"+v;
+			}
+		}
+		dump = dump.substring(1);
+		document.getElementById("doLoadUnihan").href = URL.createObjectURL(new Blob([dump],{type: 'application/octet-stream'}));
+		document.getElementById("hCompare").addEventListener('click', function() {
+			loadUnihan(false).then(() => {
+				compare(UnihanData, unihan);
+			});
+		});
+		document.getElementById("hCompare").href="#";
+		document.getElementById("hFetch").removeAttribute("href");
+	});
+}
+
+window.addEventListener('load', function() {
+	document.getElementById("uFetch").addEventListener('click', fetchUnidata);
+	document.getElementById("uFetch").href="#";
+	document.getElementById("hFetch").addEventListener('click', fetchUnihan);
+	document.getElementById("hFetch").href="#";
+});
+
+</script>
+</head>
+<body>
+<h1>Dump Unicode Data</h1>
+<p><a id="uFetch">Fetch</a> &ndash; <a id="uCompare">Compare</a></p>
+<p><a id="doLoadNames" download="uninames.dat">Download <tt>uninames.dat</tt></a>
+&ndash; <a id="doLoadAliases" download="unialiases.dat">Download <tt>unialiases.dat</tt></a></p>
+
+<h1>Dump Unihan</h1>
+<p><a id="hFetch">Fetch</a> &ndash; <a id="hCompare">Compare</a>
+&ndash; <a id="doLoadUnihan" download="unihan.dat">Download <tt>unihan.dat</tt></a></p>
+
+</h1>
+</body>
+</html>
